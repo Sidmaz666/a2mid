@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import MusicScore from "./MusicScore";
 import GuitarTab from "./GuitarTab";
+import { Canvg } from "canvg";
 
 interface PianoRollProps {
   notes: NoteEvent[];
@@ -149,6 +150,7 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
   const [eventLog, setEventLog] = useState<string[]>([]);
   const [elapsedTime, setElapsedTime] = useState<number>(0);
   const [localMidiBase64, setLocalMidiBase64] = useState<string | null>(null);
+  const [isSheetDownloading, setIsSheetDownloading] = useState(false);
   const [noteSensitivity, setNoteSensitivity] = useState(0.5);
   const [splitSensitivity, setSplitSensitivity] = useState(0.5);
   const [minMidiNoteCfg, setMinMidiNoteCfg] = useState(36);
@@ -603,53 +605,147 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
     }
   };
 
-  const handleDownloadSheet = async (format: "png" | "svg" = "png") => {
-    const svgId = activeView === "score" ? "music-score-svg" : activeView === "tabs" ? "guitar-tab-svg" : null;
-    if (!svgId) return;
-    const svgEl = document.getElementById(svgId) as SVGSVGElement | null;
-    if (!svgEl) {
-      alert("Sheet not ready yet");
+  const handleDownloadSheet = () => {
+    // 1. Get the content to print
+    const contentId = activeView === "score" ? "printable-score-root" : "printable-tab-root";
+    const sourceEl = document.getElementById(contentId);
+    if (!sourceEl) {
+      alert("Note sheet not ready");
       return;
     }
-    if (format === "svg") {
-      const serializer = new XMLSerializer();
-      const source = serializer.serializeToString(svgEl);
-      const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement("a");
-      a.href = url;
-      a.download = activeView === "score" ? "notation.svg" : "guitar-tab.svg";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
-      return;
-    }
-    const serializer = new XMLSerializer();
-    const source = serializer.serializeToString(svgEl);
-    const svgUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(source);
-    const img = new Image();
-    const width = svgEl.width.baseVal.value || svgEl.clientWidth || 1200;
-    const height = svgEl.height.baseVal.value || svgEl.clientHeight || 800;
-    img.onload = () => {
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const ctx = canvas.getContext("2d");
-      if (!ctx) return;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, width, height);
-      ctx.drawImage(img, 0, 0);
-      const png = canvas.toDataURL("image/png");
-      const a = document.createElement("a");
-      a.href = png;
-      a.download = activeView === "score" ? "notation.png" : "guitar-tab.png";
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-    };
-    img.src = svgUrl;
+
+    // 2. clone it deeply
+    const clone = sourceEl.cloneNode(true) as HTMLElement;
+
+    // 3. Clean up the clone for print
+    // Force specific styles on the clone to ensure it looks right on paper
+    clone.style.width = "100%";
+    clone.style.height = "auto";
+    clone.style.padding = "20mm"; // Add padding here
+    // Fix Header Colors in Clone
+    const texts = clone.querySelectorAll("h2, span, div");
+    texts.forEach((el) => {
+      (el as HTMLElement).style.color = "black";
+    });
+    const blueTexts = clone.querySelectorAll(".text-blue-500");
+    blueTexts.forEach((el) => {
+      (el as HTMLElement).style.color = "black";
+      (el as HTMLElement).classList.remove("text-blue-500"); // Remove tailwind class influence
+    });
+
+    // Resize SVG metadata text (Title/Subtitle inside SVG) for Print readability
+    const svgTexts = clone.querySelectorAll("svg text");
+    svgTexts.forEach((textEl) => {
+      const fs = textEl.getAttribute("font-size");
+      // Main Title is usually 20, Subtitle is 9 or 10.
+      if (fs && parseInt(fs) < 12) {
+        textEl.setAttribute("font-size", "14"); // Make subtitle readable (approx 50% bigger)
+        textEl.setAttribute("font-weight", "600");
+        // Adjust Y slightly if needed, but often text-anchor handles it well enough
+      } else if (fs && parseInt(fs) >= 20) {
+        textEl.setAttribute("font-size", "28"); // Make title even bigger
+      }
+    });
+
+    // Set a friendly filename for "Save as PDF"
+    const originalTitle = document.title;
+    document.title = activeView === "score" ? "Sheet_Music_Score" : "Guitar_Tablature";
+
+    clone.style.margin = "0";
+    clone.style.background = "white";
+    clone.style.color = "black";
+    clone.style.boxShadow = "none";
+    clone.style.border = "none";
+    clone.style.display = "flex";
+    clone.style.flexDirection = "column";
+    clone.style.alignItems = "center";
+
+    // Aggressively scrub all children for shadows, gradients, and masks
+    const allElements = clone.querySelectorAll("*");
+    allElements.forEach((el) => {
+      const e = el as HTMLElement;
+      e.style.boxShadow = "none";
+      e.style.textShadow = "none";
+      e.style.backgroundImage = "none";
+      e.style.backgroundColor = "transparent"; // Let parent white shine through
+      e.style.maskImage = "none";
+      e.style.webkitMaskImage = "none"; // Remove gradients/fades
+      e.style.color = "#000000 !important"; // Force pure black
+      e.classList.remove("text-blue-500", "text-gray-400", "text-gray-700", "shadow-xl", "bg-gradient-to-t");
+
+      // Fix headings specifically
+      if (e.tagName === 'H2' || e.tagName === 'SPAN') {
+        e.style.opacity = "1";
+        e.style.color = "#000000 !important";
+      }
+    });
+
+    // 4. Create a print overlay container
+    const printContainer = document.createElement("div");
+    printContainer.id = "print-overlay-container";
+
+    // Layout logic: This container acts as the "Page"
+    const css = `
+      #print-overlay-container {
+        position: fixed;
+        top: 0;
+        left: 0;
+        width: 100vw;
+        height: 100vh;
+        z-index: 99999;
+        background: white;
+        display: flex;
+        justify-content: center;
+        align-items: flex-start;
+        overflow: auto; /* Allow scrolling for preview if needed */
+      }
+      
+      @media print {
+        @page {
+          size: auto;
+          margin: 0mm; /* Mandatory to hide browser header/footer */
+        }
+        body > *:not(#print-overlay-container) {
+          display: none !important;
+        }
+        #print-overlay-container {
+          position: absolute;
+          top: 0;
+          left: 0;
+          width: 100%;
+          height: auto; /* Allow multi-page expansion */
+          overflow: visible;
+          display: block;
+          background: white;
+        }
+        /* Ensure cloned content breaks pages naturally */
+        #print-overlay-container > * {
+          page-break-inside: auto;
+        }
+      }
+    `;
+
+    // 5. Inject CSS for the overlay
+    const style = document.createElement("style");
+    style.id = "temp-print-style";
+    style.textContent = css;
+    document.head.appendChild(style);
+
+    document.body.appendChild(printContainer);
+    printContainer.appendChild(clone);
+
+    // 6. Print
+    window.print();
+
+    // 7. Cleanup after print dialog usage (user cancels or prints)
+    // We use a small timeout to allow the print dialog to register content
+    setTimeout(() => {
+      document.body.removeChild(printContainer);
+      document.head.removeChild(style);
+    }, 500);
   };
+
+
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#111] overflow-hidden select-none">
@@ -721,7 +817,7 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
             <History className="w-5 h-5 group-hover:scale-110 transition-transform" />
           </button>
 
-          
+
 
           <button
             onClick={() => {
@@ -1005,7 +1101,7 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
                     <div>
                       <label className="block text-[9px] uppercase tracking-widest text-gray-500 mb-1.5">Time Division</label>
                       <select value={timeDivision} onChange={(e) => setTimeDivision(e.target.value)} className="w-full bg-[#0d0d0d] border border-white/5 rounded-lg p-3 text-[10px] font-bold text-gray-300 outline-none">
-                        {["1/8","1/12","1/16","1/24","1/32"].map(d => <option key={d} value={d}>{d}</option>)}
+                        {["1/8", "1/12", "1/16", "1/24", "1/32"].map(d => <option key={d} value={d}>{d}</option>)}
                       </select>
                     </div>
                     <div>
@@ -1152,7 +1248,7 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
                         max_midi_note: maxMidiNoteCfg,
                         enable_time_quantization: enableTimeQuantization,
                         time_division: (() => {
-                          const TD_MAP: Record<number, number> = { 1:0, 2:1, 3:2, 4:3, 6:4, 8:5, 12:6, 16:7, 24:8, 32:9, 48:10, 64:11 };
+                          const TD_MAP: Record<number, number> = { 1: 0, 2: 1, 3: 2, 4: 3, 6: 4, 8: 5, 12: 6, 16: 7, 24: 8, 32: 9, 48: 10, 64: 11 };
                           const denomVal = parseInt(timeDivision.split("/")[1]);
                           return TD_MAP[denomVal] ?? 5;
                         })(),
@@ -1191,12 +1287,20 @@ export default function PianoRoll({ notes: initialNotes, sourceAudioUrl, onDownl
               ) : (
                 <>
                   <button
-                    onClick={() => handleDownloadSheet("png")}
-                    className="w-full py-3 bg-blue-600 hover:bg-blue-500 text-white rounded-xl text-[10px] font-black tracking-[0.2em] uppercase transition-all shadow-lg shadow-blue-900/20 active:scale-95"
+                    onClick={() => handleDownloadSheet()}
+                    disabled={isSheetDownloading}
+                    className={`w-full py-3 ${isSheetDownloading ? "bg-blue-900/40 cursor-not-allowed" : "bg-blue-600 hover:bg-blue-500"} text-white rounded-xl text-[10px] font-black tracking-[0.2em] uppercase transition-all shadow-lg shadow-blue-900/20 ${isSheetDownloading ? "" : "active:scale-95"} cursor-pointer`}
                   >
-                    Download Sheet (PNG)
+                    {isSheetDownloading ? (
+                      <span className="inline-flex items-center gap-2">
+                        <span className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                        Preparing...
+                      </span>
+                    ) : (
+                      "Print / Save PDF"
+                    )}
                   </button>
-                  <button className="w-full py-3 bg-white/5 hover:bg-white/10 text-gray-300 rounded-xl text-[10px] font-black tracking-[0.2em] uppercase transition-all">
+                  <button className="w-full py-3 bg-white/5 hover:bg-white/10 text-gray-300 rounded-xl text-[10px] font-black tracking-[0.2em] uppercase transition-all cursor-pointer">
                     Apply Global Changes
                   </button>
                 </>

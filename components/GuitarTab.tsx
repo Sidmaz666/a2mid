@@ -66,6 +66,14 @@ export default function GuitarTab({
 
         renderer.resize(width, numMeasures * 220 + 80);
 
+        // Make SVG responsive for print
+        const svg = containerRef.current.querySelector('svg');
+        if (svg) {
+            svg.setAttribute("viewBox", `0 0 ${width} ${numMeasures * 220 + 80}`);
+            svg.style.width = "100%";
+            svg.style.height = "auto";
+        }
+
         const titleText = document.createElementNS("http://www.w3.org/2000/svg", "text");
         titleText.setAttribute("x", (width / 2).toString());
         titleText.setAttribute("y", "22");
@@ -206,9 +214,16 @@ export default function GuitarTab({
     }, [currentTime, bpm, timeSignature, width]);
 
     return (
-        <div className="w-full flex flex-col items-center py-12 px-8 min-h-full bg-[#0f0f0f]">
+        <div id="printable-tab-root" className="w-full flex flex-col items-center py-12 px-8 min-h-full bg-[#0f0f0f]">
             <div className="text-center space-y-2 mb-10 animate-in fade-in slide-in-from-top-4 duration-700">
-                <h2 className="text-2xl font-black italic tracking-tighter text-white uppercase opacity-50">Guitar Tablature</h2>
+                <h2 className="text-2xl font-black italic tracking-tighter text-white uppercase opacity-50">
+                    {metadata?.title && metadata.title.trim().length > 0 ? metadata.title : "Guitar Tablature"}
+                </h2>
+                {metadata?.subtitle && metadata.subtitle.trim().length > 0 && (
+                    <p className="text-gray-400 font-bold text-xs tracking-widest uppercase">
+                        {metadata.subtitle}
+                    </p>
+                )}
                 <div className="flex items-center justify-center gap-4 text-[9px] font-mono uppercase tracking-[0.2em]">
                     <span className="text-blue-500 font-black">{bpm} BPM</span>
                     <span className="text-gray-700">•</span>
@@ -216,6 +231,11 @@ export default function GuitarTab({
                     <span className="text-gray-700">•</span>
                     <span className="text-gray-400">SNAP: {quantization} NOTE</span>
                 </div>
+                {metadata?.composer && metadata.composer.trim().length > 0 && (
+                    <p className="text-gray-500 font-serif italic text-xs mt-1">
+                        ~ by {metadata.composer}
+                    </p>
+                )}
             </div>
             <div ref={containerRef} className="bg-white/95 rounded-2xl shadow-[0_0_80px_rgba(0,0,0,0.6)] p-12 min-w-[800px] border border-white/10" />
         </div>
